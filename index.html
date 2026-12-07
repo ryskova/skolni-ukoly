@@ -157,6 +157,11 @@ details summary{cursor:pointer;font-weight:600}
 .timer button.big{padding:10px 26px;font-size:16px;font-weight:600}
 .trow{display:flex;gap:12px;flex-wrap:wrap;width:100%}
 .trow>*{flex:1 1 140px}
+#syncChip{background:var(--card);color:var(--text);border-color:var(--line)}
+#keyPriv{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all}
+.hr{border:none;border-top:1px solid var(--line);margin:16px 0}
+.warnbox{background:var(--alert-bg);border:1px solid var(--alert-bd);color:var(--alert-tx);border-radius:10px;padding:10px 12px;margin-top:10px;font-size:13px}
+.warnbox textarea{color:var(--text)}
 @media(max-width:560px){.cell{min-height:56px}.cell .ev{font-size:10px}.tools input[type=text]{width:100%}}
 </style>
 </head>
@@ -168,6 +173,7 @@ details summary{cursor:pointer;font-weight:600}
       <div class="sub" id="today"></div>
     </div>
     <div class="head-r">
+      <button id="syncChip" class="mini hidden" title="Synchronizace"></button>
       <button id="miniTimer" class="mini hidden" title="Otevřít budík"></button>
       <div class="seg" id="theme" title="Vzhled">
         <button data-t="light" title="Světlý">☀️</button>
@@ -359,6 +365,42 @@ details summary{cursor:pointer;font-weight:600}
   </div>
 
   <div class="card" style="margin-top:24px">
+    <details id="syncBox">
+      <summary>☁️ Synchronizace a oznámení</summary>
+      <p class="meta" id="syncStatus"></p>
+      <div class="row">
+        <div><label>Repozitář s daty (uživatel/název)</label>
+          <input type="text" id="ghRepo" placeholder="tvoje-jmeno/skolni-ukoly-data" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+        <div><label>Přístupový token (uloží se jen v tomto zařízení)</label>
+          <input type="password" id="ghToken" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+      </div>
+      <div class="foot" style="margin-top:10px">
+        <button class="primary" id="ghConnect" type="button">Připojit a synchronizovat</button>
+        <button id="ghNow" class="hidden" type="button">🔄 Synchronizovat teď</button>
+        <button id="ghOff" class="hidden" type="button">Odpojit toto zařízení</button>
+      </div>
+      <p class="meta">Změny se odesílají hned po úpravě a stahují při otevření aplikace i každé čtyři minuty. Při konfliktu vyhraje novější změna, nic se nepřepisuje naslepo.</p>
+
+      <hr class="hr">
+      <b>🔔 Oznámení i při zavřené aplikaci</b>
+      <p class="meta" id="pushStatus"></p>
+      <div class="foot">
+        <button id="pushKeys" type="button" class="hidden">🔑 Vygenerovat klíče</button>
+        <button id="pushOn" type="button" class="hidden">🔔 Zapnout na tomto zařízení</button>
+        <button id="pushOff" type="button" class="hidden">Vypnout na tomto zařízení</button>
+        <button id="pushAllOff" type="button" class="hidden">Odebrat všechna zařízení</button>
+        <button id="pushLocal" type="button">Vyzkoušet zobrazení</button>
+      </div>
+      <div id="keyOut" class="warnbox hidden">
+        <b>Soukromý klíč.</b> Zkopíruj ho a vlož na GitHubu do secretu <code>VAPID_PRIVATE</code>. Znovu se už nezobrazí.
+        <textarea id="keyPriv" rows="3" readonly style="margin-top:8px"></textarea>
+        <div class="foot" style="margin-top:8px"><button id="keyCopy" type="button">Kopírovat</button><button id="keyDone" type="button">Mám uloženo, skrýt</button></div>
+      </div>
+      <p class="meta">Upozornění odesílá GitHub podle plánu (ráno a večer). Na iPhonu fungují jen v aplikaci přidané na plochu.</p>
+    </details>
+  </div>
+
+  <div class="card" style="margin-top:24px">
     <details>
       <summary>🔔 Upozornění, barvy předmětů a export</summary>
       <p class="meta">Připomenout před termínem (zaškrtni, kolik dní předem). U zkoušek a testů s plánem učení přijde i denní připomínka „dnes se učit“:</p>
@@ -389,17 +431,25 @@ const MODES={work:'SOUSTŘEDĚNÍ',short:'KRÁTKÁ PAUZA',long:'DLOUHÁ PAUZA'};
 let state={};
 try{state=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){state={}}
 const nextColor=()=>{const used=Object.values(state.subjectColors||{});return PALETTE.find(c=>!used.includes(c))||PALETTE[used.length%PALETTE.length]};
+const tdef=()=>({prio:2,est:0,study:0,studyDone:{},pomos:0,spent:0,result:'',weight:1,done:false,read:false,notes:false,note:''});
 function normalize(){
   state.settings=Object.assign({offsets:[3,1,0],notified:{},theme:'auto',gFrom:'',gTo:''},state.settings||{});
   state.subjectColors=state.subjectColors||{};
   state.pomo=Object.assign({},DEF_POMO,state.pomo||{});
   state.timer=Object.assign({mode:'work',left:state.pomo.work*60,running:false,endAt:0,cycle:0,taskId:''},state.timer||{});
   state.focus=state.focus||{};
-  state.tasks=(state.tasks||[]).map(t=>Object.assign({prio:2,est:0,study:0,studyDone:{},pomos:0,spent:0,result:'',weight:1,done:false,read:false,notes:false,note:''},t));
+  state.deleted=state.deleted||{};
+  state.sU=state.sU||0;
+  state.push=Object.assign({pub:'',pubU:0,subs:{}},state.push||{});
+  state.push.subs=state.push.subs||{};
+  state.tasks=(state.tasks||[]).map(t=>Object.assign(tdef(),t));
   state.tasks.forEach(t=>{if(t.subject&&!state.subjectColors[t.subject])state.subjectColors[t.subject]=nextColor()});
 }
 normalize();
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}};
+const GHKEY='skolni-ukoly-gh',DEVKEY='skolni-ukoly-dev';
+let gh=null;try{gh=JSON.parse(localStorage.getItem(GHKEY))}catch(e){}
+let sigs={},syncBusy=false,syncAgain=false,syncTimer=null,syncInfo={s:'off',msg:''},pendingRender=false;
+const save=()=>{let ch=false;try{ch=stamp()}catch(e){}try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}if(ch)scheduleSync()};
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -499,7 +549,7 @@ function renderAll(){
   $('subjects').innerHTML=subs.map(s=>`<option value="${esc(s)}">`).join('');
   const cur=$('subjFilter').value;
   $('subjFilter').innerHTML='<option value="">Všechny předměty</option>'+subs.map(s=>`<option ${s===cur?'selected':''}>${esc(s)}</option>`).join('');
-  renderOverview();renderList();renderWeek();renderCal();renderGrades();renderTimerTasks();renderSettings();pomoUI();
+  renderOverview();renderList();renderWeek();renderCal();renderGrades();renderTimerTasks();renderSettings();renderSyncUI();pomoUI();
 }
 
 /* ---------- dnešní přehled ---------- */
@@ -890,6 +940,7 @@ setInterval(()=>{
 /* ---------- připomínky ---------- */
 function checkReminders(){
   if(!('Notification' in window)||Notification.permission!=='granted')return;
+  if(pushActive())return; // na tomto zařízení posílá oznámení GitHub
   const today=fmt(todayDate());
   for(const t of state.tasks){
     if(isDone(t))continue;
@@ -958,11 +1009,280 @@ $('impFile').onchange=e=>{
   f.text().then(x=>{try{const s=JSON.parse(x);if(!Array.isArray(s.tasks))throw 0;state=s;normalize();save();applyTheme();renderAll()}catch(_){alert('Soubor se nepodařilo načíst.')}});
 };
 
+/* ---------- synchronizace přes GitHub ---------- */
+const stable=o=>JSON.stringify(o,(k,v)=>(v&&typeof v==='object'&&!Array.isArray(v))?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0)):v);
+const byId=(a,b)=>a.id<b.id?-1:a.id>b.id?1:0;
+const tsig=t=>{const r=Object.assign({},t);delete r.u;return stable(r)};
+const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}};
+const ghSave=()=>{try{localStorage.setItem(GHKEY,JSON.stringify(gh))}catch(e){}};
+const snap=()=>({t:[...state.tasks].sort(byId),d:state.deleted,s:state.sU,o:state.settings.offsets,c:state.subjectColors,f:state.focus,p:state.push});
+const fmtClock=ts=>new Date(ts).toLocaleTimeString('cs-CZ',{hour:'2-digit',minute:'2-digit'});
+
+/* Zapamatuje si, jak vypadá každý úkol, aby šlo poznat změny (a označit je časem poslední úpravy) */
+function resig(){
+  sigs={};
+  state.tasks.forEach(t=>{sigs[t.id]=tsig(t)});
+  sigs.__s=stable([state.settings.offsets,state.subjectColors]);
+  sigs.__x=stable([state.deleted,state.focus,state.push,state.sU]);
+}
+function stamp(){
+  const now=Date.now(),seen={};let ch=false;
+  for(const t of state.tasks){
+    seen[t.id]=1;const s=tsig(t);
+    if(sigs[t.id]!==s){t.u=now;ch=true}
+    sigs[t.id]=s;
+  }
+  for(const id of Object.keys(sigs)){
+    if(id.slice(0,2)==='__'||seen[id])continue;
+    state.deleted[id]=now;delete sigs[id];ch=true;
+  }
+  const ss=stable([state.settings.offsets,state.subjectColors]);
+  if(sigs.__s!==undefined&&sigs.__s!==ss){state.sU=now;ch=true}
+  sigs.__s=ss;
+  const x=stable([state.deleted,state.focus,state.push,state.sU]);
+  if(sigs.__x!==x)ch=true;
+  sigs.__x=x;
+  return ch;
+}
+function toRemote(){
+  return {v:2,saved:new Date().toISOString(),tasks:[...state.tasks].sort(byId),deleted:state.deleted,
+    settings:{u:state.sU,offsets:state.settings.offsets,colors:state.subjectColors},focus:state.focus,push:state.push};
+}
+const canon=r=>stable(Object.assign({},r,{saved:0}));
+
+/* Slučování: u každého úkolu vyhraje novější změna, smazání se pamatuje, při shodě platí verze z GitHubu */
+function merge(r){
+  const dels=Object.assign({},r.deleted||{});
+  for(const [id,ms] of Object.entries(state.deleted||{}))dels[id]=Math.max(dels[id]||0,ms);
+  const map=new Map();
+  for(const t of r.tasks||[])if(t&&t.id)map.set(t.id,t);
+  for(const t of state.tasks){const o=map.get(t.id);if(!o||(t.u||0)>(o.u||0))map.set(t.id,t)}
+  state.deleted=dels;
+  state.tasks=[...map.values()].filter(t=>!(dels[t.id]>(t.u||0))).map(t=>Object.assign(tdef(),t)).sort(byId);
+
+  const rs=r.settings||{};
+  if((rs.u||0)>=(state.sU||0)){
+    if(Array.isArray(rs.offsets))state.settings.offsets=rs.offsets;
+    state.subjectColors=Object.assign({},state.subjectColors,rs.colors||{});
+    state.sU=Math.max(state.sU||0,rs.u||0);
+  }else{
+    state.subjectColors=Object.assign({},rs.colors||{},state.subjectColors);
+  }
+  for(const [k,v] of Object.entries(r.focus||{}))state.focus[k]=Math.max(state.focus[k]||0,v||0);
+
+  const rp=r.push||{};
+  if(rp.pub&&(rp.pubU||0)>=(state.push.pubU||0)){state.push.pub=rp.pub;state.push.pubU=rp.pubU||0}
+  for(const [id,s] of Object.entries(rp.subs||{})){
+    const l=state.push.subs[id];
+    if(!l||(s.u||0)>=(l.u||0))state.push.subs[id]=s;
+  }
+}
+
+/* GitHub API */
+const b64e=s=>{const b=new TextEncoder().encode(s);let x='';for(let i=0;i<b.length;i+=0x8000)x+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(x)};
+const b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(String(s).replace(/\s/g,'')),c=>c.charCodeAt(0)));
+function httpMsg(st){
+  if(st===401)return 'Token je neplatný nebo vypršel. Vytvoř nový na GitHubu a vlož ho znovu.';
+  if(st===403)return 'GitHub odmítl přístup (token nemá potřebné právo, nebo byl překročen limit).';
+  if(st===404)return 'Repozitář nebyl nalezen, nebo k němu token nemá přístup. Zkontroluj jméno repozitáře a práva tokenu.';
+  return 'GitHub vrátil chybu '+st+'.';
+}
+function ghApi(method,body){
+  const url='https://api.github.com/repos/'+gh.repo+'/contents/'+(gh.path||'data.json')+(method==='GET'?'?t='+Date.now():'');
+  const headers={Authorization:'Bearer '+gh.token,Accept:'application/vnd.github+json'};
+  if(body)headers['Content-Type']='application/json';
+  return fetch(url,{method,headers,cache:'no-store',body:body?JSON.stringify(body):undefined});
+}
+function scheduleSync(ms){
+  if(!gh||!gh.token)return;
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(()=>syncNow(),ms===undefined?2500:ms);
+}
+function setSync(s,msg){syncInfo={s,msg:msg||''};renderSyncUI()}
+function renderSoon(){
+  const a=document.activeElement;
+  if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.id!=='search'&&!a.closest('#formBox')&&!a.closest('#syncBox')){pendingRender=true;return}
+  renderAll();
+}
+document.addEventListener('focusout',()=>{if(pendingRender){pendingRender=false;setTimeout(renderAll,150)}});
+
+async function syncNow(){
+  if(!gh||!gh.token||!gh.repo){setSync('off');return}
+  if(syncBusy){syncAgain=true;return}
+  syncBusy=true;setSync('busy');
+  let ok=false;
+  try{
+    for(let n=0;n<4&&!ok;n++){
+      const res=await ghApi('GET');
+      let remote=null,sha=null;
+      if(res.status===200){
+        const j=await res.json();sha=j.sha;
+        try{remote=JSON.parse(b64d(j.content))}catch(e){throw new Error('Soubor data.json v repozitáři je poškozený.')}
+      }else if(res.status!==404)throw new Error(httpMsg(res.status));
+      const before=stable(snap());
+      if(remote)merge(remote);
+      const out=toRemote();
+      if(stable(snap())!==before){resig();persist();renderSoon()}
+      if(!remote||canon(out)!==canon(remote)){
+        const body={message:'Synchronizace '+new Date().toISOString().slice(0,16).replace('T',' '),content:b64e(JSON.stringify(out,null,1))};
+        if(sha)body.sha=sha;
+        const put=await ghApi('PUT',body);
+        if(put.status===409||put.status===422)continue;
+        if(!put.ok)throw new Error(httpMsg(put.status));
+      }
+      ok=true;
+    }
+    if(!ok)throw new Error('Změny se nepodařilo zapsat (konflikt). Zkus to za chvíli znovu.');
+    gh.last=Date.now();ghSave();setSync('ok');
+  }catch(e){
+    setSync('err',e instanceof TypeError?'Jsi offline, nebo GitHub není dostupný. Synchronizace proběhne později.':e.message);
+  }
+  syncBusy=false;
+  if(syncAgain){syncAgain=false;scheduleSync(1200)}
+}
+
+/* Oznámení (web push) */
+const b64uToBytes=s=>{s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))};
+const bytesToB64u=b=>btoa(String.fromCharCode.apply(null,b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function genKeys(){
+  const kp=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  const jwk=await crypto.subtle.exportKey('jwk',kp.privateKey);
+  const pub=new Uint8Array(65);pub[0]=4;pub.set(b64uToBytes(jwk.x),1);pub.set(b64uToBytes(jwk.y),33);
+  return {pub:bytesToB64u(pub),priv:jwk.d};
+}
+function devInfo(){
+  let d=null;try{d=JSON.parse(localStorage.getItem(DEVKEY))}catch(e){}
+  if(!d||!d.id){
+    const ua=navigator.userAgent;
+    d={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':/Mac/.test(ua)?'Mac':/Windows/.test(ua)?'Windows':'zařízení'};
+    try{localStorage.setItem(DEVKEY,JSON.stringify(d))}catch(e){}
+  }
+  return d;
+}
+function pushActive(){const s=state.push.subs[devInfo().id];return !!(s&&!s.gone)}
+
+function renderPush(){
+  const on=!!(gh&&gh.token),has=!!state.push.pub,mine=pushActive();
+  const subs=Object.values(state.push.subs).filter(s=>s&&!s.gone);
+  $('pushKeys').classList.toggle('hidden',!on);
+  $('pushKeys').textContent=has?'🔑 Vygenerovat nové klíče':'🔑 1) Vygenerovat klíče (jen jednou)';
+  $('pushOn').classList.toggle('hidden',!on||!has||mine);
+  $('pushOff').classList.toggle('hidden',!mine);
+  $('pushAllOff').classList.toggle('hidden',!subs.length);
+  let msg;
+  if(!on)msg='Nejdřív zapni synchronizaci výše, oznámení se plánují z dat uložených na GitHubu.';
+  else if(!has)msg='Klíče ještě nejsou vygenerované.';
+  else if(!subs.length)msg='Klíče jsou hotové. Teď zapni oznámení na tomto zařízení.';
+  else msg='Zapnuto na: <b>'+subs.map(s=>esc(s.name||'zařízení')).join(', ')+'</b>'+(mine?' (včetně tohoto zařízení)':'')+'.';
+  $('pushStatus').innerHTML=msg;
+}
+function renderSyncUI(){
+  const chip=$('syncChip'),on=!!(gh&&gh.token);
+  chip.classList.toggle('hidden',!on);
+  chip.textContent={busy:'☁️ …',ok:'☁️ ✓',err:'☁️ ⚠️'}[syncInfo.s]||'☁️';
+  chip.title=syncInfo.s==='err'?syncInfo.msg:(gh&&gh.last?'Naposledy synchronizováno '+fmtClock(gh.last):'Synchronizace');
+  $('ghNow').classList.toggle('hidden',!on);
+  $('ghOff').classList.toggle('hidden',!on);
+  $('ghConnect').textContent=on?'Uložit nový token':'Připojit a synchronizovat';
+  if(on&&document.activeElement!==$('ghRepo'))$('ghRepo').value=gh.repo;
+  let h;
+  if(!on)h='Synchronizace je vypnutá. Data jsou jen v tomto zařízení.';
+  else if(syncInfo.s==='err')h='<b style="color:var(--c-test)">⚠️ '+esc(syncInfo.msg)+'</b>';
+  else if(syncInfo.s==='busy')h='Synchronizuji…';
+  else h='✅ Připojeno k <b>'+esc(gh.repo)+'</b>'+(gh.last?' · naposledy '+fmtClock(gh.last):'');
+  $('syncStatus').innerHTML=h;
+  renderPush();
+}
+
+$('ghConnect').onclick=async()=>{
+  const repo=$('ghRepo').value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\.git$/,'').replace(/\/+$/,'');
+  const token=$('ghToken').value.trim();
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){alert('Vyplň repozitář ve tvaru uzivatel/nazev a přístupový token.');return}
+  gh={repo,token,path:'data.json',last:(gh&&gh.last)||0};ghSave();$('ghToken').value='';
+  await syncNow();
+  if(syncInfo.s==='err')alert(syncInfo.msg);
+};
+$('ghNow').onclick=async()=>{await syncNow();if(syncInfo.s==='err')alert(syncInfo.msg)};
+$('syncChip').onclick=async()=>{await syncNow();if(syncInfo.s==='err')alert(syncInfo.msg)};
+$('ghOff').onclick=()=>{
+  if(!confirm('Odpojit toto zařízení od synchronizace? Data v zařízení zůstanou, jen se přestanou sdílet.'))return;
+  gh=null;try{localStorage.removeItem(GHKEY)}catch(e){}
+  setSync('off');
+};
+$('pushKeys').onclick=async()=>{
+  try{
+    if(!gh){alert('Nejdřív zapni synchronizaci.');return}
+    if(state.push.pub&&!confirm('Klíče už existují. Nové klíče zneplatní oznámení na všech zařízeních a budeš je muset znovu zapnout a v GitHubu změnit secret. Pokračovat?'))return;
+    const k=await genKeys(),now=Date.now();
+    state.push.pub=k.pub;state.push.pubU=now;
+    Object.values(state.push.subs).forEach(s=>{s.gone=true;s.u=now});
+    save();
+    $('keyPriv').value=k.priv;$('keyOut').classList.remove('hidden');$('keyCopy').textContent='Kopírovat';
+    renderSyncUI();scheduleSync(300);
+  }catch(e){alert('Klíče se nepodařilo vytvořit: '+(e&&e.message?e.message:e))}
+};
+$('keyCopy').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('keyPriv').value);$('keyCopy').textContent='Zkopírováno ✓'}
+  catch(e){$('keyPriv').select();alert('Automatické kopírování nevyšlo. Text je označený, zkopíruj ho ručně.')}
+};
+$('keyDone').onclick=()=>{$('keyPriv').value='';$('keyOut').classList.add('hidden')};
+$('pushOn').onclick=async()=>{
+  try{
+    if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+      alert('Tenhle prohlížeč oznámení z webu nepodporuje. Na iPhonu musí být aplikace přidaná na plochu (iOS 16.4 a novější) a otevřená z plochy.');return;
+    }
+    if(!state.push.pub){alert('Nejdřív vygeneruj klíče.');return}
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){alert('Oznámení nejsou povolená. Povol je v nastavení prohlížeče nebo systému a zkus to znovu.');return}
+    const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,rj)=>setTimeout(()=>rj(new Error('Offline režim se nespustil. Otevři aplikaci z webové adresy (https).')),6000))]);
+    let sub=await reg.pushManager.getSubscription();
+    if(sub){
+      const cur=sub.options&&sub.options.applicationServerKey?bytesToB64u(new Uint8Array(sub.options.applicationServerKey)):'';
+      if(cur!==state.push.pub){await sub.unsubscribe();sub=null}
+    }
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64uToBytes(state.push.pub)});
+    const d=devInfo();
+    state.push.subs[d.id]={sub:sub.toJSON(),name:d.name,u:Date.now(),gone:false};
+    save();renderSyncUI();scheduleSync(300);
+    alert('Hotovo, oznámení jsou zapnutá na tomto zařízení.');
+  }catch(e){alert('Zapnutí se nepovedlo: '+(e&&e.message?e.message:e))}
+};
+$('pushOff').onclick=async()=>{
+  try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub)await sub.unsubscribe()}catch(e){}
+  const d=devInfo(),s=state.push.subs[d.id];
+  if(s){s.gone=true;s.u=Date.now()}
+  save();renderSyncUI();scheduleSync(300);
+};
+$('pushAllOff').onclick=async()=>{
+  if(!confirm('Odebrat všechna zařízení z oznámení? Na každém, kde je chceš, je potom znovu zapneš.'))return;
+  const now=Date.now();
+  Object.values(state.push.subs).forEach(s=>{s.gone=true;s.u=now});
+  try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub)await sub.unsubscribe()}catch(e){}
+  save();renderSyncUI();scheduleSync(300);
+};
+$('pushLocal').onclick=async()=>{
+  try{
+    if(!('Notification' in window)){alert('Oznámení tu nejsou podporovaná.');return}
+    if(Notification.permission!=='granted'){const p=await Notification.requestPermission();if(p!=='granted'){alert('Oznámení nejsou povolená.');return}}
+    const reg=('serviceWorker' in navigator)?await navigator.serviceWorker.getRegistration():null;
+    const opt={body:'Takhle budou vypadat tvoje připomínky.',icon:'icon-192.png'};
+    if(reg)await reg.showNotification('📚 Zkouška oznámení',opt);else new Notification('📚 Zkouška oznámení',opt);
+  }catch(e){alert('Nepovedlo se: '+(e&&e.message?e.message:e))}
+};
+
+function startSync(){
+  if(gh&&gh.token){setSync('idle');scheduleSync(700)}else renderSyncUI();
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')scheduleSync(400)});
+  window.addEventListener('online',()=>scheduleSync(500));
+  setInterval(()=>{if(document.visibilityState==='visible')scheduleSync(100)},240000);
+}
+
 /* ---------- start ---------- */
+resig();
 $('f-due').value=fmt(todayDate());
 applyTheme();setPrio(2);syncFormType();syncColor();updateHints();
 if(state.timer.running&&Date.now()>=state.timer.endAt)pomoComplete(true);
-renderAll();checkReminders();
+renderAll();checkReminders();startSync();
 /* ---------- offline / instalace ---------- */
 if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
