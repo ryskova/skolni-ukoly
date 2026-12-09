@@ -353,6 +353,41 @@ details[open]>*:not(summary){animation:fadeIn .25s ease}
   .sc{margin:4px 12px 4px 0}
   .sc input{width:40px;height:34px;min-height:0}
 }
+/* ===================== semestry a archiv ===================== */
+.sem-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:28px 0 10px}
+.sem-head h2{font-size:18px;margin:0}
+.arch{padding:0;overflow:hidden}
+.arch>summary{list-style:none;padding:14px 16px;display:flex;flex-direction:column;gap:3px}
+.arch>summary::-webkit-details-marker{display:none}
+.arch>summary::after{content:'▾';position:absolute;right:16px;color:var(--muted)}
+.arch{position:relative}
+.arch>summary .meta{margin-top:0;padding-right:20px}
+.arch .abody{padding:0 16px 16px}
+.arch .asub{margin-top:14px}
+.arow{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
+.arow .rs{white-space:nowrap;font-weight:600}
+.arow.ok .t{opacity:.75}
+.modal{position:fixed;inset:0;z-index:1000;background:rgba(10,8,25,.5);display:flex;align-items:center;justify-content:center;padding:16px;animation:fadeIn .2s ease}
+.modal.hidden{display:none}
+.sheet{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:20px;padding:20px;max-width:460px;width:100%;max-height:88vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.35);animation:sheetIn .32s cubic-bezier(.2,.9,.3,1)}
+@keyframes sheetIn{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+.sheet h3{margin:0 0 8px;font-size:19px}
+.sheet .foot{margin-top:18px;justify-content:flex-end}
+.sheet button[disabled]{opacity:.45;cursor:not-allowed}
+label.chk{display:flex;gap:10px;align-items:center;margin-top:14px;color:var(--text);font-size:14.5px}
+label.chk input{width:20px;height:20px;accent-color:var(--accent);margin:0;flex:none}
+.linkbtn{border:none;background:none;color:var(--accent);padding:0;min-height:0;text-decoration:underline;font-size:inherit;border-radius:4px}
+.toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:1100;background:var(--text);color:var(--bg);padding:11px 18px;border-radius:99px;font-size:14.5px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.3);max-width:90vw;text-align:center;animation:toastIn .35s cubic-bezier(.2,.9,.3,1)}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,16px)}to{opacity:1;transform:translate(-50%,0)}}
+@media(max-width:720px){
+  .modal{align-items:flex-end;padding:0}
+  .sheet{max-width:none;border-radius:24px 24px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom));max-height:92vh}
+  .sheet .foot{flex-wrap:nowrap}
+  .sheet .foot>button{flex:1 1 0}
+  .toast{bottom:calc(92px + env(safe-area-inset-bottom))}
+  .arch>summary{padding:14px}
+  .arch .abody{padding:0 14px 14px}
+}
 </style>
 </head>
 <body>
@@ -565,6 +600,7 @@ details[open]>*:not(summary){animation:fadeIn .25s ease}
       <div id="gStats"></div>
     </div>
     <div id="gBody"></div>
+    <div id="semBox"></div>
   </div>
 
   <div class="card" style="margin-top:24px">
@@ -622,6 +658,7 @@ details[open]>*:not(summary){animation:fadeIn .25s ease}
   </div>
 </div>
 
+<div id="semModal" class="modal hidden"></div>
 <button id="fab" type="button" aria-label="Přidat nový záznam">＋</button>
 
 <script>
@@ -644,6 +681,8 @@ function normalize(){
   state.timer=Object.assign({mode:'work',left:state.pomo.work*60,running:false,endAt:0,cycle:0,taskId:''},state.timer||{});
   state.focus=state.focus||{};
   state.deleted=state.deleted||{};
+  state.archive=Array.isArray(state.archive)?state.archive:[];
+  state.archDel=state.archDel||{};
   state.sU=state.sU||0;
   state.push=Object.assign({pub:'',pubU:0,subs:{}},state.push||{});
   state.push.subs=state.push.subs||{};
@@ -762,7 +801,7 @@ function renderAll(){
   $('subjects').innerHTML=subs.map(s=>`<option value="${esc(s)}">`).join('');
   const cur=$('subjFilter').value;
   $('subjFilter').innerHTML='<option value="">Všechny předměty</option>'+subs.map(s=>`<option ${s===cur?'selected':''}>${esc(s)}</option>`).join('');
-  renderOverview();renderList();renderWeek();renderCal();renderGrades();renderTimerTasks();renderSettings();renderSyncUI();pomoUI();
+  renderOverview();renderList();renderWeek();renderCal();renderGrades();renderArchive();renderTimerTasks();renderSettings();renderSyncUI();pomoUI();
 }
 
 /* ---------- dnešní přehled ---------- */
@@ -939,6 +978,146 @@ function renderGrades(){
   }
   $('gBody').innerHTML=html;
 }
+
+/* ---------- semestry a archiv ---------- */
+const archOpen=new Set();
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const fmtFull=s=>parse(s).toLocaleDateString('cs-CZ',{day:'numeric',month:'numeric',year:'numeric'});
+
+function toast(msg){
+  const el=document.createElement('div');
+  el.className='toast';el.textContent=msg;
+  document.body.appendChild(el);
+  setTimeout(()=>{el.style.opacity='0';el.style.transition='opacity .4s'},2600);
+  setTimeout(()=>el.remove(),3100);
+}
+function defaultSemName(tasks){
+  const ds=tasks.map(t=>t.due).filter(Boolean).sort();
+  const ref=ds.length?parse(ds[Math.floor(ds.length/2)]):new Date();
+  const y=ref.getFullYear(),m=ref.getMonth()+1,yy=v=>v+'/'+String(v+1).slice(2);
+  if(m>=9)return 'Zimní semestr '+yy(y);
+  if(m===1)return 'Zimní semestr '+yy(y-1);
+  return 'Letní semestr '+yy(y-1);
+}
+const archEntries=tasks=>tasks.filter(t=>BIG.includes(t.type)).map(t=>({t,p:parseResult(t.result),w:Math.max(.1,+t.weight||1)}));
+function statLine(es){
+  const g=avg(es,'grade'),pc=avg(es,'pct'),parts=[];
+  if(g)parts.push('průměr známek <b>'+num(g.v)+'</b>');
+  if(pc)parts.push('průměr bodů <b>'+num(pc.v,1)+' %</b>');
+  return parts.join(' · ');
+}
+
+function renderArchive(){
+  const box=$('semBox');if(!box)return;
+  const list=[...state.archive].sort((a,b)=>(b.at||0)-(a.at||0));
+  let html='<div class="sem-head"><h2>📦 Semestry</h2><button type="button" class="mini" data-semnew="1">＋ Nový semestr</button></div>';
+  if(!list.length){
+    box.innerHTML=html+'<div class="card meta" style="margin:0">Až skončí semestr, klepni na „＋ Nový semestr“. Úkoly a známky se uloží sem a seznam bude zase čistý. Archiv si tu můžeš kdykoli projít.</div>';
+    return;
+  }
+  const total=statLine(list.flatMap(a=>archEntries(a.tasks)).concat(archEntries(state.tasks)));
+  if(total)html+=`<div class="meta" style="margin:-4px 0 10px">Všechny semestry dohromady: ${total}</div>`;
+  for(const a of list){
+    const n=a.tasks.length,ds=a.tasks.map(t=>t.due).filter(Boolean).sort();
+    const range=ds.length?`${fmtFull(ds[0])} – ${fmtFull(ds[ds.length-1])}`:'';
+    const stat=statLine(archEntries(a.tasks));
+    const bySub={};
+    a.tasks.forEach(t=>(bySub[t.subject]=bySub[t.subject]||[]).push(t));
+    const body=Object.keys(bySub).sort((x,y)=>x.localeCompare(y,'cs')).map(s=>{
+      const ts=bySub[s].sort((x,y)=>x.due.localeCompare(y.due));
+      const sc=(a.colors&&a.colors[s])||'#888888';
+      const rows=ts.map(t=>{
+        const res=BIG.includes(t.type)&&t.result?esc(t.result):(isDone(t)?'✓':'–');
+        return `<div class="arow ${isDone(t)?'ok':''}"><span class="t">${TYPES[t.type].e} ${esc(t.title)} <span class="muted">· ${fmtFull(t.due)}</span></span><span class="rs">${res}</span></div>`;
+      }).join('');
+      return `<div class="asub"><div class="gh"><span class="chip" style="background:${sc};color:${ink(sc)}">${esc(s)}</span><span class="muted">${statLine(archEntries(ts))}</span></div>${rows}</div>`;
+    }).join('');
+    html+=`<details class="card arch" data-arch="${esc(a.id)}" ${archOpen.has(a.id)?'open':''}>
+      <summary><b>${esc(a.name)}</b><span class="meta">${range}${range?' · ':''}${n} ${pl(n,'úkol','úkoly','úkolů')}${stat?' · '+stat:''}</span></summary>
+      <div class="abody">${body}
+        <div class="foot" style="margin-top:14px"><button type="button" data-semrestore="${esc(a.id)}">↩ Obnovit do seznamu</button><button type="button" data-semdel="${esc(a.id)}">🗑 Smazat</button></div>
+      </div></details>`;
+  }
+  box.innerHTML=html;
+}
+
+function closeSem(){
+  $('semModal').classList.add('hidden');
+  document.body.style.overflow='';
+}
+function openSem(){
+  const all=state.tasks,open=all.filter(t=>!isDone(t)),done=all.length-open.length;
+  const subs=new Set(all.map(t=>t.subject)).size;
+  const res=all.filter(t=>BIG.includes(t.type)&&parseResult(t.result)).length;
+  const m=$('semModal');
+  m.innerHTML=`<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="semH">
+    <h3 id="semH">🎒 Začít nový semestr</h3>
+    ${all.length
+      ?`<p class="meta" style="font-size:14px">Do archivu se uloží <b>${all.length}</b> ${pl(all.length,'úkol','úkoly','úkolů')} z <b>${subs}</b> ${pl(subs,'předmětu','předmětů','předmětů')} (${done} hotových, ${open.length} nehotových, ${res} s výsledkem). Seznam i nabídka předmětů se vyčistí, známky zůstanou v archivu.</p>`
+      :'<p class="meta" style="font-size:14px">Seznam je prázdný, není co archivovat.</p>'}
+    <label>Název semestru</label>
+    <input type="text" id="semName" value="${esc(defaultSemName(all))}" maxlength="60">
+    ${open.length?`<label class="chk"><input type="checkbox" id="semKeep"> Nehotové úkoly (${open.length}) nechat v seznamu</label>`:''}
+    <div class="meta" style="margin-top:12px">Doporučuju mít zálohu. <button type="button" id="semBackup" class="linkbtn">Stáhnout zálohu</button></div>
+    <div class="foot"><button type="button" id="semCancel">Zrušit</button><button type="button" class="primary" id="semGo" ${all.length?'':'disabled'}>Archivovat</button></div>
+  </div>`;
+  m.classList.remove('hidden');
+  document.body.style.overflow='hidden';
+}
+function doSemester(name,keepOpen){
+  const keep=keepOpen?state.tasks.filter(t=>!isDone(t)):[];
+  const keepIds=new Set(keep.map(t=>t.id));
+  const arch=state.tasks.filter(t=>!keepIds.has(t.id));
+  if(!arch.length)return false;
+  const colors={};
+  new Set(arch.map(t=>t.subject)).forEach(s=>{if(state.subjectColors[s])colors[s]=state.subjectColors[s]});
+  state.archive.push({id:newId(),name:(name||'').trim()||defaultSemName(arch),at:Date.now(),tasks:JSON.parse(JSON.stringify(arch)),colors});
+  state.tasks=keep;
+  const used=new Set(keep.map(t=>t.subject));
+  for(const s of Object.keys(state.subjectColors))if(!used.has(s))delete state.subjectColors[s];
+  state.settings.gFrom='';state.settings.gTo='';
+  typeFilter='all';
+  save();renderAll();
+  return true;
+}
+function restoreSem(id){
+  const a=state.archive.find(x=>x.id===id);if(!a)return;
+  if(!confirm('Vrátit „'+a.name+'“ zpátky do seznamu? Úkoly se přidají k těm, které máš teď.'))return;
+  const now=Date.now(),have=new Set(state.tasks.map(t=>t.id));
+  a.tasks.forEach(t=>{if(!have.has(t.id))state.tasks.push(Object.assign(tdef(),JSON.parse(JSON.stringify(t)),{u:now}))});
+  Object.entries(a.colors||{}).forEach(([s,c])=>{if(!state.subjectColors[s])state.subjectColors[s]=c});
+  state.tasks.forEach(t=>{if(t.subject&&!state.subjectColors[t.subject])state.subjectColors[t.subject]=nextColor()});
+  state.archive=state.archive.filter(x=>x.id!==id);
+  state.archDel[id]=now;
+  archOpen.delete(id);
+  save();renderAll();toast('↩ Semestr je zpátky v seznamu');
+}
+function deleteSem(id){
+  const a=state.archive.find(x=>x.id===id);if(!a)return;
+  if(!confirm('Smazat „'+a.name+'“ natrvalo, včetně všech známek v něm? Tohle nejde vrátit zpět.'))return;
+  state.archive=state.archive.filter(x=>x.id!==id);
+  state.archDel[id]=Date.now();
+  archOpen.delete(id);
+  save();renderAll();toast('🗑 Semestr smazán');
+}
+
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-semnew]')){openSem();return}
+  const r=e.target.closest('[data-semrestore]');if(r){restoreSem(r.dataset.semrestore);return}
+  const d=e.target.closest('[data-semdel]');if(d){deleteSem(d.dataset.semdel);return}
+  if(e.target===$('semModal')||e.target.closest('#semCancel')){closeSem();return}
+  if(e.target.closest('#semBackup')){$('expBtn').click();return}
+  if(e.target.closest('#semGo')){
+    const name=$('semName').value,keep=!!($('semKeep')&&$('semKeep').checked);
+    closeSem();
+    if(doSemester(name,keep))toast('📦 Semestr je v archivu, seznam je čistý');
+  }
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('semModal').classList.contains('hidden'))closeSem()});
+document.addEventListener('toggle',e=>{
+  const d=e.target;
+  if(d&&d.dataset&&d.dataset.arch){d.open?archOpen.add(d.dataset.arch):archOpen.delete(d.dataset.arch)}
+},true);
 
 /* ---------- nastavení ---------- */
 function renderSettings(){
@@ -1258,7 +1437,7 @@ const byId=(a,b)=>a.id<b.id?-1:a.id>b.id?1:0;
 const tsig=t=>{const r=Object.assign({},t);delete r.u;return stable(r)};
 const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}};
 const ghSave=()=>{try{localStorage.setItem(GHKEY,JSON.stringify(gh))}catch(e){}};
-const snap=()=>({t:[...state.tasks].sort(byId),d:state.deleted,s:state.sU,o:state.settings.offsets,c:state.subjectColors,f:state.focus,p:state.push});
+const snap=()=>({t:[...state.tasks].sort(byId),d:state.deleted,s:state.sU,o:state.settings.offsets,c:state.subjectColors,f:state.focus,p:state.push,a:state.archive.map(a=>a.id),ad:state.archDel});
 const fmtClock=ts=>new Date(ts).toLocaleTimeString('cs-CZ',{hour:'2-digit',minute:'2-digit'});
 
 /* Zapamatuje si, jak vypadá každý úkol, aby šlo poznat změny (a označit je časem poslední úpravy) */
@@ -1266,7 +1445,7 @@ function resig(){
   sigs={};
   state.tasks.forEach(t=>{sigs[t.id]=tsig(t)});
   sigs.__s=stable([state.settings.offsets,state.subjectColors]);
-  sigs.__x=stable([state.deleted,state.focus,state.push,state.sU]);
+  sigs.__x=stable([state.deleted,state.focus,state.push,state.sU,state.archive.map(a=>a.id),state.archDel]);
 }
 function stamp(){
   const now=Date.now(),seen={};let ch=false;
@@ -1282,14 +1461,14 @@ function stamp(){
   const ss=stable([state.settings.offsets,state.subjectColors]);
   if(sigs.__s!==undefined&&sigs.__s!==ss){state.sU=now;ch=true}
   sigs.__s=ss;
-  const x=stable([state.deleted,state.focus,state.push,state.sU]);
+  const x=stable([state.deleted,state.focus,state.push,state.sU,state.archive.map(a=>a.id),state.archDel]);
   if(sigs.__x!==x)ch=true;
   sigs.__x=x;
   return ch;
 }
 function toRemote(){
   return {v:2,saved:new Date().toISOString(),tasks:[...state.tasks].sort(byId),deleted:state.deleted,
-    settings:{u:state.sU,offsets:state.settings.offsets,colors:state.subjectColors},focus:state.focus,push:state.push};
+    settings:{u:state.sU,offsets:state.settings.offsets,colors:state.subjectColors},focus:state.focus,push:state.push,archive:[...state.archive].sort(byId),archDel:state.archDel};
 }
 const canon=r=>stable(Object.assign({},r,{saved:0}));
 
@@ -1304,14 +1483,32 @@ function merge(r){
   state.tasks=[...map.values()].filter(t=>!(dels[t.id]>(t.u||0))).map(t=>Object.assign(tdef(),t)).sort(byId);
 
   const rs=r.settings||{};
-  if((rs.u||0)>=(state.sU||0)){
+  if((rs.u||0)>(state.sU||0)){
+    // novější nastavení z GitHubu: převezmu ho celé, a nechám si jen barvy předmětů, které tam chybí
+    if(Array.isArray(rs.offsets))state.settings.offsets=rs.offsets;
+    const keep={};
+    for(const t of state.tasks)if(state.subjectColors[t.subject]&&!(rs.colors||{})[t.subject])keep[t.subject]=state.subjectColors[t.subject];
+    state.subjectColors=Object.assign({},rs.colors||{},keep);
+    state.sU=rs.u||0;
+  }else if((rs.u||0)===(state.sU||0)){
     if(Array.isArray(rs.offsets))state.settings.offsets=rs.offsets;
     state.subjectColors=Object.assign({},state.subjectColors,rs.colors||{});
-    state.sU=Math.max(state.sU||0,rs.u||0);
   }else{
     state.subjectColors=Object.assign({},rs.colors||{},state.subjectColors);
   }
+  // barvy předmětů, které nemají žádný úkol (např. po archivaci), se nepotřebují
+  const usedSubj=new Set(state.tasks.map(t=>t.subject));
+  for(const s of Object.keys(state.subjectColors))if(!usedSubj.has(s))delete state.subjectColors[s];
   for(const [k,v] of Object.entries(r.focus||{}))state.focus[k]=Math.max(state.focus[k]||0,v||0);
+
+  // archiv semestrů: sloučí se podle id, smazané se pamatují
+  const ad=Object.assign({},r.archDel||{});
+  for(const [id,ms] of Object.entries(state.archDel||{}))ad[id]=Math.max(ad[id]||0,ms);
+  const am=new Map();
+  for(const a of r.archive||[])if(a&&a.id)am.set(a.id,a);
+  for(const a of state.archive)if(!am.has(a.id))am.set(a.id,a);
+  state.archDel=ad;
+  state.archive=[...am.values()].filter(a=>!ad[a.id]).sort(byId);
 
   const rp=r.push||{};
   if(rp.pub&&(rp.pubU||0)>=(state.push.pubU||0)){state.push.pub=rp.pub;state.push.pubU=rp.pubU||0}
